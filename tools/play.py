@@ -91,7 +91,13 @@ def read_state(s, label):
                 images[itype] = count
                 print(label, "IMAGES", lang, itype, st2, count)
             summary["listings"].append(
-                {"language": lang, "title": item.get("title"), "images": images}
+                {
+                    "language": lang,
+                    "title": item.get("title"),
+                    "shortDescription": item.get("shortDescription"),
+                    "fullDescription": item.get("fullDescription"),
+                    "images": images,
+                }
             )
         st, tr = req(s, "GET", f"{PB}/{PKG}/edits/{eid}/tracks")
         print(label, "TRACKS", st, json.dumps(tr, ensure_ascii=False)[:2500])
@@ -169,7 +175,17 @@ def publish(s):
     st, ed = req(s, "POST", f"{PB}/{PKG}/edits", {})
     must("EDIT_CREATE", st, {"id": ed.get("id")})
     eid = ed["id"]
+    try:
+        return publish_edit(s, eid)
+    except BaseException:
+        # Never leave a failed edit hanging. Deleting an already
+        # committed edit is harmless and is reported in the log.
+        st2, d2 = req(s, "DELETE", f"{PB}/{PKG}/edits/{eid}")
+        print("FAILED_EDIT_CLEANUP", st2, json.dumps(d2)[:300], flush=True)
+        raise
 
+
+def publish_edit(s, eid):
     st, bun = req(s, "GET", f"{PB}/{PKG}/edits/{eid}/bundles")
     existing_codes = [b.get("versionCode") for b in bun.get("bundles", [])]
     print("BUNDLES_IN_EDIT", st, existing_codes)
@@ -197,7 +213,7 @@ def publish(s):
         "contactEmail": "info@roidnet.com",
         "contactPhone": "+905510185488",
         "contactWebsite": "https://roidnet.com",
-        "defaultLanguage": "en-US",
+        "defaultLanguage": "ar",
     }
     st, d = req(s, "PUT", f"{PB}/{PKG}/edits/{eid}/details", new_det)
     must("DETAILS_PUT", st, d)
@@ -278,9 +294,14 @@ def publish(s):
     must("TRACK_PUT production", st, d)
 
     st, d = req(s, "POST", f"{PB}/{PKG}/edits/{eid}:validate", {})
-    print("EDIT_VALIDATE", st, json.dumps(d, ensure_ascii=False)[:1500])
+    print("EDIT_VALIDATE", st, json.dumps(d, ensure_ascii=False)[:1800])
+    validate_message = json.dumps(d, ensure_ascii=False)
+    if st >= 400 and "changesNotSentForReview" not in validate_message:
+        raise SystemExit(
+            f"VALIDATE_FAILED status={st} body={validate_message[:1500]}"
+        )
 
-    # 3) Explicit send for review.
+    # 3) Explicit send for review where Google accepts it.
     st, d = req(
         s,
         "POST",
@@ -294,46 +315,56 @@ def publish(s):
             st,
         )
         return
-    # Play sometimes refuses automatic send for an edit that also changes
-    # listing/images on a previously removed app. Commit the edit as a
-    # draft first, then send the pending changes from a fresh edit.
     message = json.dumps(d, ensure_ascii=False)
     if "changesNotSentForReview" not in message:
-        raise SystemExit(
-            f"COMMIT_FAILED status={st} body={message[:1500]}"
-        )
+        raise SystemExit(f"COMMIT_FAILED status={st} body={message[:1500]}")
+
+    # This removed app cannot auto-send listing/image changes. Save the
+    # complete edit as pending changes first. A declaration blocker is
+    # reported exactly and the caller deletes the uncommitted edit.
     st, d = req(
         s,
         "POST",
         f"{PB}/{PKG}/edits/{eid}:commit?changesNotSentForReview=true",
         {},
     )
-    print("EDIT_COMMIT_DRAFT", st, json.dumps(d, ensure_ascii=False)[:1200])
+    print("EDIT_COMMIT_DRAFT", st, json.dumps(d, ensure_ascii=False)[:1800])
     if st >= 400:
         raise SystemExit(
             f"DRAFT_COMMIT_FAILED status={st} body={json.dumps(d, ensure_ascii=False)[:1500]}"
         )
+    print("DRAFT_SAVED pending changes committed with changesNotSentForReview=true")
+
+    # Try once to send the pending changes from a fresh edit. If Google
+    # still reserves that press for Play Console, keep the saved draft
+    # and fail clearly instead of claiming it was sent.
     st, ed2 = req(s, "POST", f"{PB}/{PKG}/edits", {})
     must("SEND_EDIT_CREATE", st, {"id": ed2.get("id")})
     eid2 = ed2["id"]
-    st, d = req(s, "POST", f"{PB}/{PKG}/edits/{eid2}:validate", {})
-    print("SEND_EDIT_VALIDATE", st, json.dumps(d, ensure_ascii=False)[:1500])
-    st, d = req(
-        s,
-        "POST",
-        f"{PB}/{PKG}/edits/{eid2}:commit?changesNotSentForReview=false",
-        {},
-    )
-    print("SEND_COMMIT", st, json.dumps(d, ensure_ascii=False)[:1800])
-    if st >= 400:
+    try:
+        st, d = req(s, "POST", f"{PB}/{PKG}/edits/{eid2}:validate", {})
+        print("SEND_EDIT_VALIDATE", st, json.dumps(d, ensure_ascii=False)[:1800])
+        st, d = req(
+            s,
+            "POST",
+            f"{PB}/{PKG}/edits/{eid2}:commit?changesNotSentForReview=false",
+            {},
+        )
+        print("SEND_COMMIT", st, json.dumps(d, ensure_ascii=False)[:1800])
+        if st < 400:
+            print(
+                "SENT_FOR_REVIEW explicit changesNotSentForReview=false commit_status=",
+                st,
+            )
+            return
         raise SystemExit(
-            "SEND_AFTER_DRAFT_FAILED status="
+            "DRAFT_SAVED_NOT_SENT console_send_required status="
             f"{st} body={json.dumps(d, ensure_ascii=False)[:1500]}"
         )
-    print(
-        "SENT_FOR_REVIEW explicit changesNotSentForReview=false commit_status=",
-        st,
-    )
+    except BaseException:
+        st2, d2 = req(s, "DELETE", f"{PB}/{PKG}/edits/{eid2}")
+        print("SEND_EDIT_CLEANUP", st2, json.dumps(d2)[:300], flush=True)
+        raise
 
 
 def main():
@@ -348,12 +379,55 @@ def main():
         print("VERIFY_PRODUCTION_RELEASE", json.dumps(release, ensure_ascii=False))
         if not release:
             raise SystemExit("VERIFY_FAILED version 10001 not in production track")
-        for item in summary.get("listings", []):
+        expected_details = {
+            "contactEmail": "info@roidnet.com",
+            "contactPhone": "+905510185488",
+            "contactWebsite": "https://roidnet.com",
+            "defaultLanguage": "ar",
+        }
+        for key, value in expected_details.items():
+            assert summary.get("details", {}).get(key) == value, (
+                key,
+                summary.get("details"),
+            )
+        print("VERIFY_DETAILS_OK", json.dumps(expected_details, ensure_ascii=False))
+        by_locale = {item["language"]: item for item in summary.get("listings", [])}
+        assert set(by_locale) == set(LOCALES), by_locale.keys()
+        expected_notes = {}
+        for locale in LOCALES:
+            expected = load_listing(locale)
+            expected_notes[locale] = expected["releaseNotes"]
+            item = by_locale[locale]
+            assert item["title"] == expected["title"], item
+            assert item["shortDescription"] == expected["shortDescription"], item
+            assert item["fullDescription"] == expected["fullDescription"], item
             images = item["images"]
             assert images.get("icon") == 1, item
             assert images.get("featureGraphic") == 1, item
             assert images.get("phoneScreenshots") == 8, item
-        print("VERIFY_OK listings and images complete")
+            assert images.get("sevenInchScreenshots") == 0, item
+            assert images.get("tenInchScreenshots") == 0, item
+            print(
+                "VERIFY_LISTING_OK",
+                locale,
+                item["title"],
+                "short_len=",
+                len(item["shortDescription"]),
+                "full_len=",
+                len(item["fullDescription"]),
+                "images=",
+                images,
+            )
+        assert release.get("name") == VERSION_NAME, release
+        assert release.get("status") == "completed", release
+        notes = {
+            item.get("language"): item.get("text")
+            for item in release.get("releaseNotes", [])
+        }
+        assert notes == expected_notes, notes
+        print("VERIFY_RELEASE_NOTES_OK", json.dumps(notes, ensure_ascii=False))
+        assert VERSION_CODE in summary.get("bundleCodes", []), summary
+        print("VERIFY_OK exact listings, details, images, notes and bundle")
     elif mode == "publish":
         publish(s)
     else:
@@ -362,3 +436,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

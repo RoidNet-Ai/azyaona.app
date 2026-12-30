@@ -4,6 +4,9 @@
 - Package: com.azyaona.app
 - Privacy policy: https://roidnet.com/links/app-privacy.html
 - Type: App
+- Default language: Arabic
+- Contact email: info@roidnet.com
+- Contact website: https://roidnet.com
 - Category: Finance
 - Tags: Calculator, Finance, Personal finance, Mathematics, Productivity,
   Restaurant, Tools, Travel & local
@@ -18,3 +21,4 @@
 - Financial features: none. The app only splits a bill on the device.
 - Health features: none
 - Permissions: none
+
