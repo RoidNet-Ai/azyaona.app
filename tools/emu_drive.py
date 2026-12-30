@@ -88,7 +88,10 @@ def find_text(label, exact=False, timeout=25):
         last = nodes(dump_ui())
         for node in last:
             for value in (node["text"], node["desc"]):
-                if (value == label) if exact else (label in value):
+                matched = (
+                    value == label or value.endswith("\n" + label)
+                ) if exact else (label in value)
+                if matched:
                     return node
         time.sleep(1.5)
     texts = sorted({n["text"] for n in last if n["text"]})
@@ -156,7 +159,11 @@ def tap_row_action(name, action):
     for attempt in range(5):
         all_nodes = nodes(dump_ui())
         name_nodes = [
-            n for n in all_nodes if n["text"] == name or n["desc"] == name
+            n
+            for n in all_nodes
+            if n["text"] == name
+            or n["desc"] == name
+            or n["desc"].endswith("\n" + name)
         ]
         action_nodes = [
             n for n in all_nodes if n["text"] == action or n["desc"] == action
@@ -342,7 +349,9 @@ def functional_proof():
     remaining = [n["text"] for n in nodes(dump_ui())] + [
         n["desc"] for n in nodes(dump_ui())
     ]
-    assert "Noura" not in remaining, "person was not deleted"
+    assert not any(
+        value == "Noura" or value.endswith("\nNoura") for value in remaining
+    ), "person was not deleted"
     print("PROOF delete person ok")
 
     # Add item Coffee 9.00.
