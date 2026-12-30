@@ -121,15 +121,11 @@ def validate_data_safety(path):
     assert rows[0][0].startswith("Question ID"), "bad header"
     answers = {(r[0], r[1]): r[2] for r in rows[1:] if len(r) > 2}
     assert answers.get(("PSL_DATA_COLLECTION_COLLECTS_PERSONAL_DATA", "")) == "false"
-    assert (
-        answers.get(("PSL_SUPPORTED_ACCOUNT_CREATION_METHODS", "PSL_ACM_NONE"))
-        == "true"
-    )
+    # Play rejected answering account-creation / deletion questions for
+    # this app when no data is collected (400, run 52760697749), so the
+    # only answers are collects=false and outside-accounts=false.
     true_rows = [k for k, v in answers.items() if v == "true"]
-    assert set(true_rows) == {
-        ("PSL_SUPPORTED_ACCOUNT_CREATION_METHODS", "PSL_ACM_NONE"),
-        ("PSL_SUPPORT_DATA_DELETION_BY_USER", "DATA_DELETION_NO"),
-    }, true_rows
+    assert true_rows == [], true_rows
     print(
         "DS_STRUCTURAL_OK rows=",
         len(rows) - 1,
