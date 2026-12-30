@@ -1,4 +1,5 @@
 import 'package:bill_splitter/main.dart';
+import 'dart:ui' show Size;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,6 +13,9 @@ void main() {
 
   testWidgets('home shows people with edit and delete text actions',
       (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       const ProviderScope(child: BillSplitterApp()),
     );
@@ -25,6 +29,9 @@ void main() {
 
   testWidgets('first back press stays and shows the exit notice',
       (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       const ProviderScope(child: BillSplitterApp()),
     );
@@ -40,6 +47,9 @@ void main() {
   });
 
   testWidgets('items step and result step are reachable', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       const ProviderScope(child: BillSplitterApp()),
     );
