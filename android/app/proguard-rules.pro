@@ -1,0 +1,4 @@
+-keep class io.flutter.** { *; }
+-dontwarn io.flutter.**
+-keep class com.azyaona.app.** { *; }
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
