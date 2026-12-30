@@ -141,6 +141,40 @@ def tap_first_edit_text():
     tap_edit_text(0)
 
 
+def tap_text_scrolling(label, exact=False, tries=5):
+    for attempt in range(tries):
+        try:
+            return tap_text(label, exact=exact, timeout=6)
+        except SystemExit:
+            if attempt == tries - 1:
+                raise
+            swipe_up()
+    raise SystemExit(f"unreachable {label}")
+
+
+def tap_row_action(name, action):
+    for attempt in range(5):
+        all_nodes = nodes(dump_ui())
+        name_nodes = [
+            n for n in all_nodes if n["text"] == name or n["desc"] == name
+        ]
+        action_nodes = [
+            n for n in all_nodes if n["text"] == action or n["desc"] == action
+        ]
+        if name_nodes and action_nodes:
+            target_name = name_nodes[0]
+            target = min(
+                action_nodes, key=lambda n: abs(n["cy"] - target_name["cy"])
+            )
+            print(
+                f"TAP row action {action!r} for {name!r} at {target['cx']},{target['cy']}"
+            )
+            tap_xy(target["cx"], target["cy"], wait=1.2)
+            return
+        swipe_up()
+    raise SystemExit(f"row action not found {name} {action}")
+
+
 def tap_xy(x, y, wait=1.0):
     adb("shell", "input", "tap", str(x), str(y))
     time.sleep(wait)
@@ -211,7 +245,7 @@ def capture_locale(locale, labels):
     capture(os.path.join(out_dir, "03.png"))
 
     # 04 add item dialog
-    tap_text(labels["add_item"], exact=True)
+    tap_text_scrolling(labels["add_item"], exact=True)
     find_text(labels["cancel"], exact=True)
     capture(os.path.join(out_dir, "04.png"))
     tap_text(labels["cancel"], exact=True)
@@ -289,11 +323,8 @@ def functional_proof():
     find_text("Nour", exact=True)
     print("PROOF add person ok")
 
-    # Edit Nour -> Noura (the Edit button on her row is the last one).
-    edits = [n for n in nodes(dump_ui()) if n["text"] == "Edit"]
-    assert edits, "no Edit buttons"
-    target = max(edits, key=lambda n: n["cy"])
-    tap_xy(target["cx"], target["cy"], wait=1.2)
+    # Edit Nour -> Noura using the Edit button on her own row.
+    tap_row_action("Nour", "Edit")
     find_text("Cancel", exact=True)
     tap_first_edit_text()
     adb("shell", "input", "keyevent", "123")  # move end
@@ -303,28 +334,36 @@ def functional_proof():
     print("PROOF edit person ok")
 
     # Delete Noura with confirmation.
-    deletes = [n for n in nodes(dump_ui()) if n["text"] == "Delete"]
-    target = max(deletes, key=lambda n: n["cy"])
-    tap_xy(target["cx"], target["cy"], wait=1.2)
+    tap_row_action("Noura", "Delete")
     find_text("Delete this person?")
     capture(os.path.join(PROOF, "delete-confirm.png"))
     tap_text("Delete", exact=True)
     time.sleep(1.0)
-    remaining = [n["text"] for n in nodes(dump_ui())]
+    remaining = [n["text"] for n in nodes(dump_ui())] + [
+        n["desc"] for n in nodes(dump_ui())
+    ]
     assert "Noura" not in remaining, "person was not deleted"
     print("PROOF delete person ok")
 
     # Add item Coffee 9.00.
     tap_text("Next", exact=True)
     find_text("What did you buy?")
-    tap_text("Add item", exact=True)
+    tap_text_scrolling("Add item", exact=True)
     find_text("Cancel", exact=True)
     tap_first_edit_text()
     type_text("Coffee")
     tap_edit_text(1)
     type_text("9")
     tap_text("Save", exact=True)
-    find_text("Coffee", exact=True)
+    # Coffee is the last item; scroll until it is visible.
+    for _ in range(4):
+        try:
+            find_text("Coffee", timeout=5)
+            break
+        except SystemExit:
+            swipe_up()
+    else:
+        raise SystemExit("Coffee item not visible after adding")
     print("PROOF add item ok")
 
     # Result shows settlements.
