@@ -1,0 +1,33 @@
+name: Play publish only (proven artifact)
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Release run id whose artifact holds the proven AAB and screenshots'
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bill-splitter-release-proof
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Show proven artifact contents
+        run: |
+          ls -la build/app/outputs/bundle/release/ store/screenshots/en-US store/screenshots/ar
+      - name: Publish to Google Play and send for review
+        env:
+          PLAY_SA_JSON: ${{ secrets.FIREBASE_SA_JSON }}
+        run: |
+          pip install google-auth requests
+          python3 tools/play.py publish
+      - name: Independent Play read-back
+        env:
+          PLAY_SA_JSON: ${{ secrets.FIREBASE_SA_JSON }}
+        run: python3 tools/play.py verify
