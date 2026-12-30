@@ -59,13 +59,13 @@ jobs:
           AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort | tail -1)
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -1)
           APK=build/app/outputs/flutter-apk/app-release.apk
-          "$AAPT" dump badging "$APK" | head -25
+          "$AAPT" dump badging "$APK" | grep -E "package:|sdkVersion|targetSdkVersion|application-label:|application:|launchable-activity|native-code"
           echo PERMISSIONS_BEGIN
           "$AAPT" dump permissions "$APK" || true
           echo PERMISSIONS_END
           "$APKSIGNER" verify --print-certs "$APK" | head -20
           echo ICON_IN_APK
-          unzip -l "$APK" | grep -E 'ic_launcher' || true
+          unzip -l "$APK" | grep -E 'res/.*\.(png|webp)' | head -20 || true
           echo AAB_LIST
           unzip -l build/app/outputs/bundle/release/app-release.aab | head -30
       - name: Enable KVM

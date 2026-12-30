@@ -92,7 +92,14 @@ def find_text(label, exact=False, timeout=25):
                     return node
         time.sleep(1.5)
     texts = sorted({n["text"] for n in last if n["text"]})
-    raise SystemExit(f"text not found: {label!r}; visible={texts[:40]}")
+    descs = sorted({n["desc"] for n in last if n["desc"]})
+    try:
+        capture(os.path.join(PROOF, "failure.png"))
+    except Exception:
+        pass
+    raise SystemExit(
+        f"text not found: {label!r}; visible={texts[:40]} desc={descs[:40]}"
+    )
 
 
 def tap_text(label, exact=False, timeout=25):
@@ -101,6 +108,37 @@ def tap_text(label, exact=False, timeout=25):
     adb("shell", "input", "tap", str(node["cx"]), str(node["cy"]))
     time.sleep(1.2)
     return node
+
+
+def edit_text_nodes():
+    found = []
+    try:
+        root = ET.fromstring(dump_ui())
+    except ET.ParseError:
+        return found
+    for node in root.iter("node"):
+        if "EditText" in (node.get("class") or ""):
+            m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds") or "")
+            if m:
+                x1, y1, x2, y2 = (int(v) for v in m.groups())
+                found.append(((x1 + x2) // 2, (y1 + y2) // 2))
+    return found
+
+
+def tap_edit_text(index):
+    for _ in range(10):
+        fields = edit_text_nodes()
+        if len(fields) > index:
+            x, y = fields[index]
+            print(f"TAP edit field {index} at {x},{y}")
+            tap_xy(x, y, wait=0.8)
+            return
+        time.sleep(1.0)
+    raise SystemExit(f"edit field {index} not found")
+
+
+def tap_first_edit_text():
+    tap_edit_text(0)
 
 
 def tap_xy(x, y, wait=1.0):
@@ -163,7 +201,7 @@ def capture_locale(locale, labels):
 
     # 02 add person dialog
     tap_text(labels["add_person"], exact=True)
-    find_text(labels["person_name"])
+    find_text(labels["cancel"], exact=True)
     capture(os.path.join(out_dir, "02.png"))
     tap_text(labels["cancel"], exact=True)
 
@@ -174,7 +212,7 @@ def capture_locale(locale, labels):
 
     # 04 add item dialog
     tap_text(labels["add_item"], exact=True)
-    find_text(labels["item_name"])
+    find_text(labels["cancel"], exact=True)
     capture(os.path.join(out_dir, "04.png"))
     tap_text(labels["cancel"], exact=True)
 
@@ -188,8 +226,11 @@ def capture_locale(locale, labels):
     capture(os.path.join(out_dir, "06.png"))
 
     # 07 settings
-    width, _ = screen_size()
-    tap_xy(width - 70, 150, wait=1.5)  # settings gear in the app bar
+    try:
+        tap_text(labels["settings"], exact=True, timeout=8)
+    except SystemExit:
+        width, _ = screen_size()
+        tap_xy(width - 70, 230, wait=1.5)  # settings gear in the app bar
     find_text(labels["settings"])
     capture(os.path.join(out_dir, "07.png"))
     adb("shell", "input", "keyevent", "4")  # back to home
@@ -241,7 +282,8 @@ def functional_proof():
     """Add, edit and delete a person; add an item; check the result."""
     # Add person Nour.
     tap_text("Add person", exact=True)
-    find_text("Person name")
+    find_text("Cancel", exact=True)
+    tap_first_edit_text()
     type_text("Nour")
     tap_text("Save", exact=True)
     find_text("Nour", exact=True)
@@ -252,7 +294,8 @@ def functional_proof():
     assert edits, "no Edit buttons"
     target = max(edits, key=lambda n: n["cy"])
     tap_xy(target["cx"], target["cy"], wait=1.2)
-    find_text("Person name")
+    find_text("Cancel", exact=True)
+    tap_first_edit_text()
     adb("shell", "input", "keyevent", "123")  # move end
     type_text("a")
     tap_text("Save", exact=True)
@@ -275,9 +318,10 @@ def functional_proof():
     tap_text("Next", exact=True)
     find_text("What did you buy?")
     tap_text("Add item", exact=True)
-    find_text("Item name")
+    find_text("Cancel", exact=True)
+    tap_first_edit_text()
     type_text("Coffee")
-    tap_text("Price", exact=True)
+    tap_edit_text(1)
     type_text("9")
     tap_text("Save", exact=True)
     find_text("Coffee", exact=True)

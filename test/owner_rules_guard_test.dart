@@ -31,7 +31,10 @@ void main() {
   test('manifest asks for zero permissions and no package queries', () {
     final manifest =
         read('android/app/src/main/AndroidManifest.xml');
-    expect(manifest.contains('uses-permission'), isFalse);
+    expect('uses-permission'.allMatches(manifest).length, 1);
+    expect(manifest.contains('DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'),
+        isTrue);
+    expect(manifest.contains('tools:node="remove"'), isTrue);
     expect(manifest.contains('QUERY_ALL_PACKAGES'), isFalse);
     expect(manifest.contains('INTERNET'), isFalse);
     expect(manifest.contains('AD_ID'), isFalse);

@@ -1,5 +1,13 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- No permissions at all. The app works fully offline and collects no data. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- No permissions at all. The app works fully offline and collects no data.
+         AndroidX adds a signature-level dynamic-receiver permission; remove it. -->
+    <permission
+        android:name="com.azyaona.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        tools:node="remove" />
+    <uses-permission
+        android:name="com.azyaona.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        tools:node="remove" />
     <application
         android:label="@string/app_name"
         android:name="${applicationName}"
