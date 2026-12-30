@@ -170,20 +170,26 @@ def publish(s):
     must("EDIT_CREATE", st, {"id": ed.get("id")})
     eid = ed["id"]
 
-    aabs = glob.glob("build/app/outputs/bundle/release/*.aab")
-    assert aabs, "no AAB found"
-    with open(aabs[0], "rb") as f:
-        data = f.read()
-    print("AAB", aabs[0], len(data), "bytes")
-    st, d = req(
-        s,
-        "POST",
-        f"{UP}/{PKG}/edits/{eid}/bundles?uploadType=media",
-        data=data,
-        ctype="application/octet-stream",
-    )
-    must("BUNDLE_UPLOAD", st, d)
-    assert d.get("versionCode") == VERSION_CODE, d
+    st, bun = req(s, "GET", f"{PB}/{PKG}/edits/{eid}/bundles")
+    existing_codes = [b.get("versionCode") for b in bun.get("bundles", [])]
+    print("BUNDLES_IN_EDIT", st, existing_codes)
+    if VERSION_CODE in existing_codes:
+        print("BUNDLE_REUSE versionCode already uploaded", VERSION_CODE)
+    else:
+        aabs = glob.glob("build/app/outputs/bundle/release/*.aab")
+        assert aabs, "no AAB found"
+        with open(aabs[0], "rb") as f:
+            data = f.read()
+        print("AAB", aabs[0], len(data), "bytes")
+        st, d = req(
+            s,
+            "POST",
+            f"{UP}/{PKG}/edits/{eid}/bundles?uploadType=media",
+            data=data,
+            ctype="application/octet-stream",
+        )
+        must("BUNDLE_UPLOAD", st, d)
+        assert d.get("versionCode") == VERSION_CODE, d
 
     st, det = req(s, "GET", f"{PB}/{PKG}/edits/{eid}/details")
     print("DETAILS_BEFORE", st, json.dumps(det, ensure_ascii=False)[:600])
@@ -282,9 +288,47 @@ def publish(s):
         {},
     )
     print("EDIT_COMMIT_SEND", st, json.dumps(d, ensure_ascii=False)[:1800])
+    if st < 400:
+        print(
+            "SENT_FOR_REVIEW explicit changesNotSentForReview=false commit_status=",
+            st,
+        )
+        return
+    # Play sometimes refuses automatic send for an edit that also changes
+    # listing/images on a previously removed app. Commit the edit as a
+    # draft first, then send the pending changes from a fresh edit.
+    message = json.dumps(d, ensure_ascii=False)
+    if "changesNotSentForReview" not in message:
+        raise SystemExit(
+            f"COMMIT_FAILED status={st} body={message[:1500]}"
+        )
+    st, d = req(
+        s,
+        "POST",
+        f"{PB}/{PKG}/edits/{eid}:commit?changesNotSentForReview=true",
+        {},
+    )
+    print("EDIT_COMMIT_DRAFT", st, json.dumps(d, ensure_ascii=False)[:1200])
     if st >= 400:
         raise SystemExit(
-            f"COMMIT_FAILED status={st} body={json.dumps(d, ensure_ascii=False)[:1500]}"
+            f"DRAFT_COMMIT_FAILED status={st} body={json.dumps(d, ensure_ascii=False)[:1500]}"
+        )
+    st, ed2 = req(s, "POST", f"{PB}/{PKG}/edits", {})
+    must("SEND_EDIT_CREATE", st, {"id": ed2.get("id")})
+    eid2 = ed2["id"]
+    st, d = req(s, "POST", f"{PB}/{PKG}/edits/{eid2}:validate", {})
+    print("SEND_EDIT_VALIDATE", st, json.dumps(d, ensure_ascii=False)[:1500])
+    st, d = req(
+        s,
+        "POST",
+        f"{PB}/{PKG}/edits/{eid2}:commit?changesNotSentForReview=false",
+        {},
+    )
+    print("SEND_COMMIT", st, json.dumps(d, ensure_ascii=False)[:1800])
+    if st >= 400:
+        raise SystemExit(
+            "SEND_AFTER_DRAFT_FAILED status="
+            f"{st} body={json.dumps(d, ensure_ascii=False)[:1500]}"
         )
     print(
         "SENT_FOR_REVIEW explicit changesNotSentForReview=false commit_status=",
