@@ -409,7 +409,18 @@ def double_back_proof():
     time.sleep(0.4)
     adb("shell", "input", "keyevent", "4")
     time.sleep(2.0)
-    assert not pid(), "app did not exit on second back press"
+    # Android may keep the process cached after the activity finishes,
+    # so exit is proven by the resumed activity no longer being ours.
+    out = adb("shell", "dumpsys", "activity", "activities", check=False).stdout
+    resumed = [
+        line.strip()
+        for line in out.splitlines()
+        if "ResumedActivity" in line or "topResumedActivity" in line
+    ]
+    print("RESUMED_AFTER_EXIT", resumed[:3])
+    assert resumed and all(PKG not in line for line in resumed), (
+        "app activity still resumed after second back press"
+    )
     print("PROOF second back exits")
 
 
