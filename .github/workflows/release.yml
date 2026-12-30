@@ -1,0 +1,113 @@
+name: Release build, emulator proof and Play send
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'publish sends to Google Play; proof only builds and tests'
+        required: true
+        default: publish
+        type: choice
+        options:
+          - publish
+          - proof
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+      - name: Write signing config from secrets (values never printed)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > android/app/upload-key.jks
+          {
+            echo "storePassword=$KEYSTORE_STORE_PASSWORD"
+            echo "keyPassword=$KEYSTORE_KEY_PASSWORD"
+            echo "keyAlias=$KEYSTORE_KEY_ALIAS"
+            echo "storeFile=upload-key.jks"
+          } > android/key.properties
+          ls -la android/app/upload-key.jks
+      - name: Build signed release AAB and APK
+        run: |
+          flutter build appbundle --release
+          flutter build apk --release
+          ls -la build/app/outputs/bundle/release/ build/app/outputs/flutter-apk/
+      - name: Inspect release APK (package, target, permissions, icon, signature)
+        run: |
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort | tail -1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -1)
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          "$AAPT" dump badging "$APK" | head -25
+          echo PERMISSIONS_BEGIN
+          "$AAPT" dump permissions "$APK" || true
+          echo PERMISSIONS_END
+          "$APKSIGNER" verify --print-certs "$APK" | head -20
+          echo ICON_IN_APK
+          unzip -l "$APK" | grep -E 'ic_launcher' || true
+          echo AAB_LIST
+          unzip -l build/app/outputs/bundle/release/app-release.aab | head -30
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Emulator proof on the exact release APK
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 tools/emu_drive.py
+      - name: Compose Play screenshots from emulator captures
+        run: |
+          pip install pillow
+          python3 tools/compose_screenshots.py
+          ls -la store/screenshots/en-US store/screenshots/ar store/proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bill-splitter-release-proof
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/bundle/release/app-release.aab
+            store/screenshots
+            store/screenshots-raw
+            store/proof
+          if-no-files-found: warn
+      - name: Publish to Google Play and send for review
+        if: inputs.mode == 'publish'
+        env:
+          PLAY_SA_JSON: ${{ secrets.FIREBASE_SA_JSON }}
+        run: |
+          pip install google-auth requests
+          python3 tools/play.py publish
+      - name: Independent Play read-back
+        if: inputs.mode == 'publish'
+        env:
+          PLAY_SA_JSON: ${{ secrets.FIREBASE_SA_JSON }}
+        run: python3 tools/play.py verify
