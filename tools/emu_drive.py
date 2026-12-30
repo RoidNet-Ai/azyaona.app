@@ -402,6 +402,11 @@ def double_back_proof():
     capture(os.path.join(PROOF, "double-back-notice.png"))
     assert pid(), "app exited on first back press"
     print("PROOF first back stays with notice")
+    # The notice check above takes longer than the 2 second window, so
+    # let it expire, then do a real quick double press.
+    time.sleep(2.3)
+    adb("shell", "input", "keyevent", "4")
+    time.sleep(0.4)
     adb("shell", "input", "keyevent", "4")
     time.sleep(2.0)
     assert not pid(), "app did not exit on second back press"
